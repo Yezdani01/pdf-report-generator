@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from time import monotonic, sleep
 from uuid import UUID
 
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, Header, HTTPException, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -53,10 +53,24 @@ def finish_report(report_id):
     raise HTTPException(status_code=503, detail="The report is still being generated")
 
 
-@app.post("/reports", status_code=201, responses={200: {"description": "Existing daily report"}})
-def create_report(response: Response, options: ReportOptions | None = None):
+@app.post("/reports", status_code=201, responses={
+    200: {"description": "Existing daily report"},
+    202: {"description": "Queued for background generation"},
+})
+def create_report(
+    response: Response,
+    options: ReportOptions | None = None,
+    prefer: str | None = Header(default=None),
+):
     record, created = reserve_report(options is not None and options.force)
     report_id = record["id"]
+    background = any(part.strip().lower() == "respond-async" for part in (prefer or "").split(","))
+    if background and record["status"] != "done":
+        url = f"/reports/{report_id}"
+        response.status_code = 202
+        response.headers["Location"] = url
+        response.headers["Preference-Applied"] = "respond-async"
+        return {"id": report_id, "status": record["status"], "status_url": url}
     finish_report(report_id)
     response.status_code = 201 if created else 200
     return {"id": report_id, "file": report_link(report_id)}
