@@ -101,6 +101,4 @@ ORDER BY days.day;
 
 Generated PDFs and the database are Git-ignored. The executable pipeline was verified with `REPORT_CHROMIUM_SINGLE_PROCESS=1` because this Mac's workspace sandbox blocked Chromium's multiprocess launch. The default uses Chromium's normal launch mode. [Chromium process modes](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/mac/debugging.md)
 
-## Authorship
 
-Codex assisted with the implementation, documentation, and verification. The Git history records the implementation stages under the repository owner's GitHub identity.
