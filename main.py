@@ -1,13 +1,27 @@
-from datetime import datetime, timezone
-from uuid import UUID, uuid4
+from contextlib import asynccontextmanager
+from time import monotonic, sleep
+from uuid import UUID
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict
 
-from db import database
-from report import REPORTS_DIR, render_report
+from report import REPORTS_DIR
+from report_store import get_report, init_reports, reserve_report, run_one
 
-app = FastAPI(title="Shop report API")
+
+@asynccontextmanager
+async def lifespan(_app):
+    init_reports()
+    yield
+
+
+app = FastAPI(title="Shop report API", lifespan=lifespan)
+
+
+class ReportOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    force: bool = False
 
 
 @app.get("/health")
@@ -19,45 +33,48 @@ def report_link(report_id):
     return f"/reports/{report_id}/file"
 
 
-def get_report(report_id: UUID):
-    with database() as db:
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS reports (
-                id TEXT PRIMARY KEY, path TEXT NOT NULL, created_at TEXT NOT NULL
-            )
-        """)
-        record = db.execute("SELECT * FROM reports WHERE id = ?", (str(report_id),)).fetchone()
+def lookup(report_id):
+    record = get_report(str(report_id))
     if record is None:
         raise HTTPException(status_code=404, detail="Report not found")
     return record
 
 
-@app.post("/reports", status_code=201)
-def create_report():
-    report_id = uuid4()
-    now = datetime.now(timezone.utc)
-    path = REPORTS_DIR / f"{report_id}.pdf"
-    render_report(path, now.date())
-    with database() as db:
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS reports (
-                id TEXT PRIMARY KEY, path TEXT NOT NULL, created_at TEXT NOT NULL
-            )
-        """)
-        db.execute("INSERT INTO reports VALUES (?, ?, ?)", (str(report_id), path.name, now.isoformat()))
-    return {"id": str(report_id), "file": report_link(report_id)}
+def finish_report(report_id):
+    deadline = monotonic() + 55
+    while monotonic() < deadline:
+        record = lookup(report_id)
+        if record["status"] == "done":
+            return
+        if record["status"] == "failed":
+            raise HTTPException(status_code=500, detail="Report generation failed")
+        if not run_one(report_id):
+            sleep(0.1)
+    raise HTTPException(status_code=503, detail="The report is still being generated")
+
+
+@app.post("/reports", status_code=201, responses={200: {"description": "Existing daily report"}})
+def create_report(response: Response, options: ReportOptions | None = None):
+    record, created = reserve_report(options is not None and options.force)
+    report_id = record["id"]
+    finish_report(report_id)
+    response.status_code = 201 if created else 200
+    return {"id": report_id, "file": report_link(report_id)}
 
 
 @app.get("/reports/{report_id}")
 def report_status(report_id: UUID):
-    record = get_report(report_id)
-    return {"id": record["id"], "created_at": record["created_at"], "file": report_link(report_id)}
+    record = lookup(report_id)
+    return {
+        "id": record["id"], "created_at": record["created_at"], "status": record["status"],
+        "file": report_link(report_id) if record["status"] == "done" else None,
+    }
 
 
 @app.get("/reports/{report_id}/file")
 def report_file(report_id: UUID):
-    record = get_report(report_id)
+    record = lookup(report_id)
     path = REPORTS_DIR / record["path"]
-    if not path.is_file():
+    if record["status"] != "done" or not path.is_file():
         raise HTTPException(status_code=404, detail="Report file not found")
     return FileResponse(path, media_type="application/pdf", filename=path.name)
