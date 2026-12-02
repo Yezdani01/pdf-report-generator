@@ -51,7 +51,7 @@ def table(title, columns, rows):
 
 
 def build_html(today: date) -> str:
-    data, orders = get_report_data(today)
+    data = get_report_data(today)
     top = table("Top 5 products", ("Product", "Revenue"), [
         (row["product"], money(row["revenue_cents"])) for row in data["top_products"]
     ])
@@ -60,7 +60,7 @@ def build_html(today: date) -> str:
     ])
     details = table("Order detail", ("ID", "Customer", "Product", "Date (UTC)", "Amount"), [
         (row["id"], row["customer"], row["product"], row["created_at"], money(row["amount"]))
-        for row in orders
+        for row in data["orders"]
     ])
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Shop Sales Report</title>

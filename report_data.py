@@ -39,14 +39,15 @@ def get_report_data(today: date):
     with database() as db:
         db.execute("BEGIN")
         totals = dict(db.execute(TOTALS_SQL).fetchone())
-        summary = {
+        return {
             **totals,
             "top_products": [dict(row) for row in db.execute(TOP_SQL)],
             "daily_orders": [dict(row) for row in db.execute(DAILY_SQL, {"day": today.isoformat()})],
+            "orders": [dict(row) for row in db.execute(DETAIL_SQL)],
         }
-        return summary, [dict(row) for row in db.execute(DETAIL_SQL)]
 
 
 if __name__ == "__main__":
-    summary, _ = get_report_data(datetime.now(timezone.utc).date())
+    summary = get_report_data(datetime.now(timezone.utc).date())
+    summary.pop("orders")
     print(json.dumps(summary, indent=2))
